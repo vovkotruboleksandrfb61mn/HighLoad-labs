@@ -41,6 +41,9 @@ struct CacheCheckCommand: AsyncParsableCommand {
     @Flag(help: "Evict the map and read the users again through the MapLoader.")
     var evict = false
 
+    @Flag(name: .customLong("evict-only"), help: "Only evict the map (IMap.evictAll), so the next reads all go to the table, and print nothing.")
+    var evictOnly = false
+
     @Option(help: "Instead of the check: sample the first user's value in the map and in the table every --interval ms for this many seconds and print seconds,imap,db rows.")
     var follow: Double?
 
@@ -75,6 +78,10 @@ struct CacheCheckCommand: AsyncParsableCommand {
                 clientName: "cache-check"
             ) { client -> [Row] in
                 let map = client.map(named: map, key: Int64.self, value: Int64.self)
+                if evictOnly {
+                    try await map.evictAll()
+                    return []
+                }
                 if let follow {
                     try await sample(map, postgres: postgres, for: .milliseconds(Int64(follow * 1000)))
                     return []
@@ -82,7 +89,7 @@ struct CacheCheckCommand: AsyncParsableCommand {
                 return try await check(map, postgres: postgres)
             }
         }
-        if follow != nil { return }
+        if follow != nil || evictOnly { return }
         if header { print(Self.csvHeader) }
         for row in rows { print(row.csv(label: label, map: map)) }
         if rows.contains(where: { !$0.equal }) {

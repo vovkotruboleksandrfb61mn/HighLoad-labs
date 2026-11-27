@@ -119,8 +119,9 @@ hls_store_args() {
         postgres) printf '%s\n' --pg-url "$PG_URL" ;;
         hazelcast) printf '%s\n' --hz-address "$HZ_ADDRESS" ;;
         postgres-users) printf '%s\n' --pg-url "$PG_URL" ;;
-        hazelcast-write-through) printf '%s\n' --hz-address "$HZ_ADDRESS" --hz-map likes_write_through ;;
-        hazelcast-write-behind) printf '%s\n' --hz-address "$HZ_ADDRESS" --hz-map likes_write_behind ;;
+        hazelcast-write-through) printf '%s\n' --hz-address "$HZ_ADDRESS" --hz-map likes_write_through ${HZ_METHOD:+--hz-method "$HZ_METHOD"} ;;
+        hazelcast-write-behind) printf '%s\n' --hz-address "$HZ_ADDRESS" --hz-map likes_write_behind ${HZ_METHOD:+--hz-method "$HZ_METHOD"} ;;
+        hazelcast-map-*) printf '%s\n' --hz-address "$HZ_ADDRESS" --hz-map "${1#hazelcast-map-}" ${HZ_METHOD:+--hz-method "$HZ_METHOD"} ;;
         mongo) printf '%s\n' --mongo-url "$MONGO_URL" ;;
         cassandra-one | cassandra-quorum)
             printf '%s\n' --cassandra-hosts "$CASSANDRA_HOSTS" --cassandra-port "$CASSANDRA_PORT" \
@@ -134,11 +135,12 @@ hls_store_args() {
 # HLS_SERVER_PID and waits until it answers GET /count. cassandra-one and
 # cassandra-quorum are --store cassandra at that consistency level;
 # hazelcast-write-through and hazelcast-write-behind are --store
-# hazelcast-cache on the map of that name.
+# hazelcast-cache on the map of that name, hazelcast-map-<map> on any map
+# (HZ_METHOD, if set, picks --hz-method).
 hls_start_server() {
     local store=$1 kind=${1%-one} args
     kind=${kind%-quorum}
-    case $kind in hazelcast-write-*) kind=hazelcast-cache ;; esac
+    case $kind in hazelcast-write-* | hazelcast-map-*) kind=hazelcast-cache ;; esac
     mkdir -p "$HLS_DATA" "$HLS_LOG_DIR"
     [ "$store" = disk ] && rm -f "$HLS_DATA/counter.txt"
     args=$(hls_store_args "$store") || return 1

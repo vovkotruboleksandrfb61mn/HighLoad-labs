@@ -80,6 +80,28 @@ public struct HazelcastMap<Key: HazelcastSerializable, Value: HazelcastSerializa
         return try MapReplaceIfSameCodec.decodeResponse(response)
     }
 
+    /// Runs `processor` on the entry of `key` on the member that owns it,
+    /// atomically with respect to every other operation on that key, and
+    /// returns what it returned. `processor` must be an object of a Java
+    /// `EntryProcessor` class the members have on their classpath.
+    public func executeOnKey<Processor: HazelcastSerializable>(
+        _ key: Key,
+        processor: Processor,
+        threadID: Int64
+    ) async throws -> Value? {
+        let keyData = key.hazelcastData()
+        let request = MapExecuteOnKeyCodec.encodeRequest(
+            name: name,
+            entryProcessor: processor.hazelcastData(),
+            key: keyData,
+            threadID: threadID
+        )
+        let response = try await client.invoke(request, on: keyData, expecting: MapExecuteOnKeyCodec.responseType)
+        return try MapExecuteOnKeyCodec.decodeResponse(response).map { data throws(HazelcastError) in
+            try Value(hazelcastData: data)
+        }
+    }
+
     /// Takes the lock on `key` for `threadID`, waiting as long as it takes.
     /// The lock is reentrant for the same thread id.
     public func lock(_ key: Key, threadID: Int64) async throws {

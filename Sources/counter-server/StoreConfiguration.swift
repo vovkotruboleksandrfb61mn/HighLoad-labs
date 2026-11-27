@@ -29,6 +29,7 @@ struct StoreConfiguration {
     var postgresShards = 10
     var hazelcastAddress: String
     var hazelcastMap = "likes_write_through"
+    var hazelcastMethod = HazelcastCacheCounterStore.Method.optimistic
     var mongoURL: String
     var mongoClients = 10
     var mongoShards = 1
@@ -73,7 +74,7 @@ struct StoreConfiguration {
                 try await body($0)
             }
         case .hazelcastCache:
-            return try await HazelcastCacheCounterStore.withStore(address: hazelcastAddress, mapName: hazelcastMap) {
+            return try await HazelcastCacheCounterStore.withStore(address: hazelcastAddress, mapName: hazelcastMap, method: hazelcastMethod) {
                 try await body($0)
             }
         case .mongo:
@@ -111,3 +112,4 @@ struct StoreConfiguration {
 }
 
 extension GroupCommitFileCounterStore.SyncMethod: ExpressibleByArgument {}
+extension HazelcastCacheCounterStore.Method: ExpressibleByArgument {}

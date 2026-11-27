@@ -15,7 +15,25 @@ import Synchronization
 /// through the MapStore: before the member answers with write-through
 /// (`write-delay-seconds: 0`), later and in batches with write-behind.
 public final class HazelcastCacheCounterStore: UserCounterStore {
+    /// How an increment changes the entry.
+    public enum Method: String, CaseIterable, Sendable {
+        /// `get`, then `replace(user, old, old + 1)`, again on a conflict.
+        case optimistic
+        /// `lock(user)`, `get`, `put`, `unlock(user)`.
+        case pessimistic
+        /// `executeOnKey(user, IncrementProcessor)`: the owning member adds
+        /// one itself (`hazelcast-ext/`, deployed on the members).
+        case entryProcessor = "entry-processor"
+    }
+
+    /// `com.highload.likes.IncrementProcessor` (factory 1001, class 1).
+    public static let incrementProcessor = IdentifiedObject(factoryID: 1001, classID: 1)
+
     private let map: HazelcastMap<Int64, Int64>
+    private let method: Method
+    /// Lock owners: every pessimistic increment acts as its own "thread",
+    /// so concurrent requests of this one client exclude each other.
+    private let lockThreads = Atomic<Int64>(1_000)
     private let increments = Atomic<Int>(0)
     private let conflicts = Atomic<Int>(0)
     private let longestRetries = Atomic<Int>(0)
@@ -23,8 +41,9 @@ public final class HazelcastCacheCounterStore: UserCounterStore {
     /// The lock-free operations ignore it, but the protocol wants one.
     private static let threadID: Int64 = 1
 
-    init(map: HazelcastMap<Int64, Int64>) {
+    init(map: HazelcastMap<Int64, Int64>, method: Method = .optimistic) {
         self.map = map
+        self.method = method
     }
 
     /// Connects to the member at `address`, runs `body` with a store on the
@@ -32,6 +51,7 @@ public final class HazelcastCacheCounterStore: UserCounterStore {
     public static func withStore<Result: Sendable>(
         address: String,
         mapName: String,
+        method: Method = .optimistic,
         clusterName: String = "dev",
         _ body: (HazelcastCacheCounterStore) async throws -> Result
     ) async throws -> Result {
@@ -40,7 +60,7 @@ public final class HazelcastCacheCounterStore: UserCounterStore {
             clusterName: clusterName,
             clientName: "counter-server"
         ) { client in
-            let store = HazelcastCacheCounterStore(map: client.map(named: mapName))
+            let store = HazelcastCacheCounterStore(map: client.map(named: mapName), method: method)
             // The first call on the map makes the members start its MapStore.
             _ = try await store.value(user: defaultUser)
             return try await body(store)
@@ -48,6 +68,23 @@ public final class HazelcastCacheCounterStore: UserCounterStore {
     }
 
     public func increment(user: Int64) async throws {
+        switch method {
+        case .optimistic:
+            try await incrementOptimistically(user: user)
+        case .pessimistic:
+            let thread = lockThreads.wrappingAdd(1, ordering: .relaxed).oldValue
+            try await map.withLock(user, threadID: thread) {
+                let current = try await map.get(user, threadID: thread) ?? 0
+                try await map.put(user, current + 1, threadID: thread)
+            }
+            increments.add(1, ordering: .relaxed)
+        case .entryProcessor:
+            _ = try await map.executeOnKey(user, processor: Self.incrementProcessor, threadID: Self.threadID)
+            increments.add(1, ordering: .relaxed)
+        }
+    }
+
+    private func incrementOptimistically(user: Int64) async throws {
         var attempts = 0
         while true {
             guard let current = try await map.get(user, threadID: Self.threadID) else {

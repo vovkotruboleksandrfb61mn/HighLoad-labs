@@ -30,6 +30,13 @@ hazelcast:
     cp-member-count: 3
     group-size: 3
 
+  # Task Adv 1 extras: the classes of hazelcast-ext/ (scripts/build-hz-ext.sh
+  # builds the jar, scripts/hz.sh puts it on CLASSPATH): IncrementProcessor
+  # arrives from the client as factory 1001, class 1.
+  serialization:
+    data-serializable-factories:
+      - factory-id: 1001
+        class-name: com.highload.likes.LikesSerializableFactory
   # Task Adv 1: the maps likes_write_through and likes_write_behind cache the
   # PostgreSQL table user_likes (user_id bigint PRIMARY KEY, likes bigint).
   # The generic MapLoader/MapStore (hazelcast-mapstore) reaches the table
@@ -76,3 +83,80 @@ hazelcast:
           columns: likes
           single-column-as-value: "true"
           load-all-keys: "false"
+    # Task Adv 1 extras: write-behind variants on the same table
+    # 1 s delay instead of 5 s.
+    likes_wb_delay1:
+      map-store:
+        enabled: true
+        class-name: com.hazelcast.mapstore.GenericMapStore
+        write-delay-seconds: 1
+        write-coalescing: true
+        properties:
+          data-connection-ref: likes-db
+          external-name: user_likes
+          id-column: user_id
+          columns: likes
+          single-column-as-value: "true"
+          load-all-keys: "false"
+    # 30 s delay.
+    likes_wb_delay30:
+      map-store:
+        enabled: true
+        class-name: com.hazelcast.mapstore.GenericMapStore
+        write-delay-seconds: 30
+        write-coalescing: true
+        properties:
+          data-connection-ref: likes-db
+          external-name: user_likes
+          id-column: user_id
+          columns: likes
+          single-column-as-value: "true"
+          load-all-keys: "false"
+    # Every change queued and stored on its own (no coalescing).
+    likes_wb_every_change:
+      map-store:
+        enabled: true
+        class-name: com.hazelcast.mapstore.GenericMapStore
+        write-delay-seconds: 5
+        write-coalescing: false
+        properties:
+          data-connection-ref: likes-db
+          external-name: user_likes
+          id-column: user_id
+          columns: likes
+          single-column-as-value: "true"
+          load-all-keys: "false"
+    # Every change queued, stored in batches of up to 1000 (storeAll).
+    likes_wb_every_change_batch:
+      map-store:
+        enabled: true
+        class-name: com.hazelcast.mapstore.GenericMapStore
+        write-delay-seconds: 5
+        write-coalescing: false
+        write-batch-size: 1000
+        properties:
+          data-connection-ref: likes-db
+          external-name: user_likes
+          id-column: user_id
+          columns: likes
+          single-column-as-value: "true"
+          load-all-keys: "false"
+    # Task Adv 1 extras: our own JDBC MapStore (hazelcast-ext/LikesMapStore)
+    # on the same table, to compare with the generic one.
+    likes_wt_own:
+      map-store:
+        enabled: true
+        class-name: com.highload.likes.LikesMapStore
+        write-delay-seconds: 0
+        properties:
+          jdbc-url: jdbc:postgresql://127.0.0.1:21410/postgres
+          user: postgres
+    likes_wb_own:
+      map-store:
+        enabled: true
+        class-name: com.highload.likes.LikesMapStore
+        write-delay-seconds: 5
+        write-coalescing: true
+        properties:
+          jdbc-url: jdbc:postgresql://127.0.0.1:21410/postgres
+          user: postgres

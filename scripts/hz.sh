@@ -6,6 +6,9 @@
 #   scripts/hz.sh stop     stop the members started by `start`
 #   scripts/hz.sh status   show which members run
 #   scripts/hz.sh logs [N] print the end of the member logs (all, or member N)
+#   scripts/hz.sh kill N...        SIGKILL members N... (a crash, no graceful leave)
+#   scripts/hz.sh start-member N   start member N again and wait until it has joined
+#                                  the other members (the CP Subsystem is not waited for)
 #
 # Configs: deploy/hazelcast-node{1,2,3}.yaml. Logs: $HLS_LOG_DIR/hz-node{1,2,3}.log,
 # by default reports/logs (truncated on every start). PIDs: .hzdata/hz-node{1,2,3}.pid.
@@ -91,6 +94,11 @@ start_member() {
         # JDBC driver; bin/hz appends CLASSPATH to its own.
         if [ -n "${HLS_PG_JDBC_JAR:-}" ]; then
             export CLASSPATH="$HLS_PG_JDBC_JAR${CLASSPATH:+:$CLASSPATH}"
+        fi
+        # Task Adv 1 extras: our entry processor and MapStore
+        # (scripts/build-hz-ext.sh).
+        if [ -f "$HLS_ROOT/.build/hazelcast-ext/hazelcast-ext.jar" ]; then
+            export CLASSPATH="$HLS_ROOT/.build/hazelcast-ext/hazelcast-ext.jar:$CLASSPATH"
         fi
         export MIN_HEAP_SIZE="$heap" MAX_HEAP_SIZE="$heap"
         exec nohup "$home/bin/hz" start >"$log" 2>&1 </dev/null
@@ -180,13 +188,44 @@ logs() {
     done
 }
 
+kill_members() {
+    local n pid
+    for n in "$@"; do
+        pid=$(member_pid "$n") || { echo "member $n: no pid file" >&2; continue; }
+        kill -9 "$pid" 2>/dev/null || true
+        while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
+        rm -f "$(pid_file "$n")"
+        echo "member $n killed (pid $pid)" >&2
+    done
+}
+
+start_one() {
+    local n=$1 deadline=$((SECONDS + HZ_START_TIMEOUT))
+    start_member "$n"
+    until grep -qE 'Members \{size:[2-9]' "$(log_file "$n")" 2>/dev/null; do
+        if ! is_running "$n"; then
+            echo "member $n exited during startup" >&2
+            tail -n 30 "$(log_file "$n")" >&2 || true
+            return 1
+        fi
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            echo "member $n did not join within ${HZ_START_TIMEOUT}s" >&2
+            return 1
+        fi
+        sleep 0.5
+    done
+    echo "member $n joined" >&2
+}
+
 case "${1:-}" in
     start) start ;;
+    kill) shift; kill_members "$@" ;;
+    start-member) start_one "${2:?member number}" ;;
     stop) stop ;;
     status) status ;;
     logs) shift; logs "$@" ;;
     *)
-        echo "usage: $0 start|stop|status|logs [N]" >&2
+        echo "usage: $0 start|stop|status|logs [N]|kill N...|start-member N" >&2
         exit 2
         ;;
 esac

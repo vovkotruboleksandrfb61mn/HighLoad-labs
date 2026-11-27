@@ -83,4 +83,14 @@ struct SerializationTests {
             try String(hazelcastData: HazelcastData(typeID: -11, payload: [0, 0, 0, 9, 0x41]))
         }
     }
+
+    @Test("an IdentifiedDataSerializable object round-trips")
+    func identifiedObject() throws {
+        let object = IdentifiedObject(factoryID: 1001, classID: 7, fields: [0, 0, 0, 5])
+        let data = object.hazelcastData()
+        #expect(data.typeID == -2)
+        #expect(Array(data.payload) == [1, 0, 0, 0x03, 0xe9, 0, 0, 0, 7, 0, 0, 0, 5])
+        #expect(try IdentifiedObject(hazelcastData: data) == object)
+        #expect(throws: HazelcastError.self) { try IdentifiedObject(hazelcastPayload: [0, 0, 0]) }
+    }
 }

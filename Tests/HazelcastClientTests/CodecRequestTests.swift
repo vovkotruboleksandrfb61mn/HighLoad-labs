@@ -63,6 +63,25 @@ struct CodecRequestTests {
         )
     }
 
+    /// The processor is an IdentifiedDataSerializable value: type -2, the
+    /// identified flag 1, factory id 1001 (0x3e9) and class id 1.
+    @Test("Map.ExecuteOnKey")
+    func mapExecuteOnKey() throws {
+        let message = MapExecuteOnKeyCodec.encodeRequest(
+            name: "counters",
+            entryProcessor: IdentifiedObject(factoryID: 1001, classID: 1).hazelcastData(),
+            key: key,
+            threadID: 7
+        )
+        #expect(
+            try wireHex(message)
+                == "1e00000000c0002e01000000000000000000ffffffff0700000000000000"
+                + "0e0000000000636f756e74657273"
+                + "17000000000000000000fffffffe01000003e900000001"
+                + "19000000002000000000fffffff500000007636f756e746572"
+        )
+    }
+
     @Test("Map.Lock")
     func mapLock() throws {
         let message = MapLockCodec.encodeRequest(name: "counters", key: key, threadID: 7, referenceID: 3)

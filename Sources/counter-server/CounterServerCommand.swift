@@ -42,6 +42,9 @@ struct CounterServerCommand: AsyncParsableCommand {
     @Option(name: .customLong("hz-map"), help: "For --store hazelcast-cache: the IMap, likes_write_through or likes_write_behind (deploy/hazelcast-node*.yaml).")
     var hzMap = "likes_write_through"
 
+    @Option(name: .customLong("hz-method"), help: "For --store hazelcast-cache: how an increment changes the entry: \(HazelcastCacheCounterStore.Method.allValueStrings.joined(separator: "|")).")
+    var hzMethod = HazelcastCacheCounterStore.Method.optimistic
+
     @Option(name: .customLong("mongo-url"), help: "MongoDB replica set URL for --store mongo; list every member, so the store finds the new primary after a failover.")
     var mongoURL = "mongodb://127.0.0.1:21430,127.0.0.1:21431,127.0.0.1:21432/?replicaSet=rs0"
 
@@ -95,6 +98,7 @@ struct CounterServerCommand: AsyncParsableCommand {
             postgresShards: pgShards,
             hazelcastAddress: hzAddress,
             hazelcastMap: hzMap,
+            hazelcastMethod: hzMethod,
             mongoURL: mongoURL,
             mongoClients: mongoClients,
             mongoShards: mongoShards,

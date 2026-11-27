@@ -36,6 +36,7 @@ Swift (Open Binary Client Protocol 2.x і CQL native protocol v4).
 | `Sources/loadgen` | генератор навантаження: N клієнтів, кожен зі своїм з'єднанням і послідовними запитами |
 | `Sources/pg-bench`, `Sources/hz-bench`, `Sources/mongo-bench`, `Sources/cassandra-bench` | варіанти оновлення лічильника з робіт № 2...5 |
 | `Sources/cache-check` | завдання Adv 1: порівняння `IMap` з таблицею PostgreSQL, read-through після `evictAll` |
+| `hazelcast-ext` | завдання Adv 1: класи Java для вузлів Hazelcast (EntryProcessor інкременту і JDBC MapStore) |
 | `Tests` | тести (swift-testing) |
 | `scripts` | запуск вимірювань, PostgreSQL, кластера Hazelcast, replica set MongoDB, кластера Cassandra з розривом мережі, flame graph |
 | `deploy` | конфігурація вузлів Hazelcast (разом з generic MapStore завдання Adv 1) і схема PostgreSQL |
@@ -47,7 +48,8 @@ Swift (Open Binary Client Protocol 2.x і CQL native protocol v4).
 [Hazelcast 5.4.0](https://repo1.maven.org/maven2/com/hazelcast/hazelcast-distribution/5.4.0/hazelcast-distribution-5.4.0.tar.gz),
 розпакований у `.toolchain/hazelcast-5.4.0`. Завданню Adv 1 потрібен ще
 [PostgreSQL JDBC Driver](https://jdbc.postgresql.org/): шлях до JAR у
-змінній `HLS_PG_JDBC_JAR`. Для flame graph потрібні `perf` і
+змінній `HLS_PG_JDBC_JAR`, а його додатковому дослідженню JDK 17+ (`javac`)
+для `scripts/build-hz-ext.sh`. Для flame graph потрібні `perf` і
 [FlameGraph](https://github.com/brendangregg/FlameGraph), для рушія `uring`
 бібліотека liburing.
 
@@ -64,6 +66,7 @@ scripts/task5-part1.sh && scripts/task5-part2.sh && scripts/task5.sh   # кла�
 scripts/cassandra.sh stop
 scripts/pg.sh start && scripts/hz.sh start   # завдання Adv 1
 scripts/taskadv1.sh && scripts/taskadv1x-lag.sh && scripts/taskadv1-demo.sh
+scripts/taskadv1x-all.sh   # додаткове дослідження Adv 1 (збирає hazelcast-ext і перезапускає кластер)
 ```
 
 Ноутбуки (Python 3.13):
