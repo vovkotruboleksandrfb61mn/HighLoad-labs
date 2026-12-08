@@ -77,6 +77,14 @@ public struct PostgresEndpoint: Sendable, Equatable {
     }
 
     /// Settings for a connection pool (`PostgresClient`).
+    /// Settings for a connection pool (`PostgresClient`); `sessionSettings`
+    /// are sent at connection start (e.g. `("lock_timeout", "5s")`).
+    public func clientConfiguration(maximumConnections: Int, sessionSettings: [(String, String)]) -> PostgresClient.Configuration {
+        var configuration = clientConfiguration(maximumConnections: maximumConnections)
+        configuration.options.additionalStartupParameters = sessionSettings
+        return configuration
+    }
+
     public func clientConfiguration(maximumConnections: Int) -> PostgresClient.Configuration {
         var configuration = PostgresClient.Configuration(
             host: host,

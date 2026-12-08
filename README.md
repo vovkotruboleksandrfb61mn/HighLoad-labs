@@ -14,6 +14,7 @@
 | 4 | Реплікація MongoDB: відмовостійкість і лічильник | [solution.ipynb](lab4/solution.ipynb) | [PDF](lab4/LR4_MongoDB_Vovkotrub_FB-61mn.pdf) |
 | 5 | Cassandra: моделювання даних, реплікація і лічильник | [solution.ipynb](lab5/solution.ipynb) | [PDF](lab5/LR5_Cassandra_Vovkotrub_FB-61mn.pdf) |
 | Adv 1 | Кешування лічильника в Hazelcast: read-through, write-through і write-behind | [solution.ipynb](adv1/solution.ipynb) | [PDF](adv1/LRAdv1_Caching_Vovkotrub_FB-61mn.pdf) |
+| Adv 2 | Переказ 1 000 000 одиниць між двома базами даних (PostgreSQL → PostgreSQL і → MongoDB) | [solution.ipynb](adv2/solution.ipynb) | [PDF](adv2/LRAdv2_Transfer_Vovkotrub_FB-61mn.pdf) |
 
 Усі роботи будують один і той самий сервіс: HTTP-лічильник (`GET /inc`,
 `GET /count`, у завданні Adv 1 ще `POST /inc?user_id=N`) на Swift 6 і SwiftNIO зі змінним сховищем (пам'ять, файл з
@@ -35,6 +36,7 @@ Swift (Open Binary Client Protocol 2.x і CQL native protocol v4).
 | `Sources/CQLClient` | власний клієнт Cassandra на Swift (CQL native protocol v4, token-aware) |
 | `Sources/loadgen` | генератор навантаження: N клієнтів, кожен зі своїм з'єднанням і послідовними запитами |
 | `Sources/pg-bench`, `Sources/hz-bench`, `Sources/mongo-bench`, `Sources/cassandra-bench` | варіанти оновлення лічильника з робіт № 2...5 |
+| `Sources/transfer`, `Sources/TransferCore` | завдання Adv 2: сервіс переносу, звірка, обидва сервери PostgreSQL і MongoDB як ціль |
 | `Sources/cache-check` | завдання Adv 1: порівняння `IMap` з таблицею PostgreSQL, read-through після `evictAll` |
 | `hazelcast-ext` | завдання Adv 1: класи Java для вузлів Hazelcast (EntryProcessor інкременту і JDBC MapStore) |
 | `Tests` | тести (swift-testing) |
@@ -67,6 +69,7 @@ scripts/cassandra.sh stop
 scripts/pg.sh start && scripts/hz.sh start   # завдання Adv 1
 scripts/taskadv1.sh && scripts/taskadv1x-lag.sh && scripts/taskadv1-demo.sh
 scripts/taskadv1x-all.sh   # додаткове дослідження Adv 1 (збирає hazelcast-ext і перезапускає кластер)
+scripts/taskadv2.sh        # завдання Adv 2 (запускає обидва сервери PostgreSQL і MongoDB)
 ```
 
 Ноутбуки (Python 3.13):
@@ -75,7 +78,7 @@ scripts/taskadv1x-all.sh   # додаткове дослідження Adv 1 (з
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-jupyter notebook lab1/solution.ipynb   # або lab2/..., lab5/..., adv1/...
+jupyter notebook lab1/solution.ipynb   # або lab2/..., lab5/..., adv1/..., adv2/...
 ```
 
 Ноутбук читає виміряні дані з `reports/data`, тож таблиці й рисунки

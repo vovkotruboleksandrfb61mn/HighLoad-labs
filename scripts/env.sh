@@ -80,6 +80,12 @@ export HZ_ADDRESS=${HZ_ADDRESS:-127.0.0.1:5701}
 export MONGO_PORT=${MONGO_PORT:-21430}
 export MONGO_REPLSET=${MONGO_REPLSET:-rs0}
 export MONGO_URL=${MONGO_URL:-mongodb://127.0.0.1:$MONGO_PORT,127.0.0.1:$((MONGO_PORT + 1)),127.0.0.1:$((MONGO_PORT + 2))/?replicaSet=$MONGO_REPLSET}
+# Task Adv 2 (scripts/transfer-db.sh): database A and the PostgreSQL
+# database B, each its own server.
+export TRANSFER_PG_A_PORT=${TRANSFER_PG_A_PORT:-21470}
+export TRANSFER_PG_B_PORT=${TRANSFER_PG_B_PORT:-21471}
+export TRANSFER_PG_A_URL=${TRANSFER_PG_A_URL:-postgres://postgres@127.0.0.1:$TRANSFER_PG_A_PORT/postgres}
+export TRANSFER_PG_B_URL=${TRANSFER_PG_B_URL:-postgres://postgres@127.0.0.1:$TRANSFER_PG_B_PORT/postgres}
 # The Cassandra cluster (scripts/cassandra.sh): node N answers CQL on
 # 127.0.0.(10+N):CASSANDRA_PORT; internode traffic uses CASSANDRA_STORAGE_PORT,
 # nodetool the JMX ports CASSANDRA_JMX_PORT..+2.

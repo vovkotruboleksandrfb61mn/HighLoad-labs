@@ -94,6 +94,29 @@ let package = Package(
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
+        // Task Adv 2: moving units from A (PostgreSQL) to B (PostgreSQL or MongoDB).
+        .target(
+            name: "TransferCore",
+            dependencies: [
+                "CounterCore",
+                .product(name: "PostgresNIO", package: "postgres-nio"),
+                .product(name: "MongoKitten", package: "MongoKitten"),
+                .product(name: "MongoClient", package: "MongoKitten"),
+                .product(name: "Logging", package: "swift-log"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+            ]
+        ),
+        .executableTarget(
+            name: "transfer",
+            dependencies: [
+                "CommandLineSupport",
+                "CounterCore",
+                "TransferCore",
+                .product(name: "PostgresNIO", package: "postgres-nio"),
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ]
+        ),
         // Task Adv 1: a Hazelcast map against the PostgreSQL table behind it.
         .executableTarget(
             name: "cache-check",
