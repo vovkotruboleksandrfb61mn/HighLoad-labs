@@ -9,6 +9,13 @@
 #                                                  postmaster and every backend
 #                                                  at once, for MongoDB all three
 #                                                  mongod of the replica set
+#   scripts/transfer-db.sh pause a|b ...           SIGSTOP to the postmaster and
+#                                                  every backend: the server
+#                                                  keeps its connections but
+#                                                  answers nothing (a stalled
+#                                                  machine); MongoDB nodes:
+#                                                  scripts/mongo.sh pause-node
+#   scripts/transfer-db.sh resume a|b ...          SIGCONT to the same processes
 #   scripts/transfer-db.sh wait a|b|mongo ...      wait until it accepts work
 #                                                  (MongoDB: has a PRIMARY)
 #   scripts/transfer-db.sh status                  which of them run
@@ -83,6 +90,21 @@ pg_kill() {
     echo "postgres $1 killed (postmaster $pid and $(wc -w <<<"$children") backends)" >&2
 }
 
+# SIGSTOP / SIGCONT to the postmaster and all its children. The children
+# are read again on resume: a paused postmaster forks none.
+pg_signal() {
+    local dir pid children
+    dir=$(pg_dir "$1")
+    [ -f "$dir/postmaster.pid" ] || { echo "postgres $1 is not running" >&2; return 1; }
+    pid=$(head -n 1 "$dir/postmaster.pid")
+    children=$(pgrep -P "$pid" || true)
+    # shellcheck disable=SC2086 # the children are separate pids
+    kill -s "$2" "$pid" $children 2>/dev/null || true
+    echo "postgres $1 $( [ "$2" = STOP ] && echo paused || echo resumed) (postmaster $pid and $(wc -w <<<"$children") backends)" >&2
+}
+pg_pause() { pg_signal "$1" STOP; }
+pg_resume() { pg_signal "$1" CONT; }
+
 pg_wait() {
     local dir port deadline=$((SECONDS + 120))
     dir=$(pg_dir "$1")
@@ -123,6 +145,16 @@ each() {
 
 case "${1:-}" in
     start | stop | wait) action=$1; shift; each "$action" ${@:+"$@"} ;;
+    pause | resume)
+        action=$1
+        shift
+        for part in "$@"; do
+            case $part in
+                a | b) "pg_$action" "$part" ;;
+                *) echo "$action what? a or b (MongoDB: scripts/mongo.sh $action-node N)" >&2; exit 2 ;;
+            esac
+        done
+        ;;
     kill)
         shift
         [ $# -gt 0 ] || { echo "kill what? a, b or mongo" >&2; exit 2; }
@@ -140,7 +172,7 @@ case "${1:-}" in
         exec psql -X -h "$(pg_dir "$name")" -p "$(pg_port "$name")" -U postgres -d postgres "$@"
         ;;
     *)
-        echo "usage: $0 start|stop [a|b|mongo ...] | kill a|b|mongo ... | wait a|b|mongo ... | status | psql a|b [args]" >&2
+        echo "usage: $0 start|stop [a|b|mongo ...] | kill a|b|mongo ... | pause|resume a|b ... | wait a|b|mongo ... | status | psql a|b [args]" >&2
         exit 2
         ;;
 esac

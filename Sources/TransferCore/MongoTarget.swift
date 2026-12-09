@@ -50,6 +50,9 @@ public final class MongoTarget: TargetDatabase {
     public static let databaseName = "transfer"
 
     public let mode: Mode
+    /// The write concern of a ledger credit: `majority`, or `1` only for the
+    /// negative experiment that shows what it loses (`--unsafe w1`).
+    private let creditConcern: Document
     private let cluster: MongoCluster
     private let sessions = Mutex<[Session]>([])
     private let conflictCount = Atomic<Int>(0)
@@ -76,8 +79,13 @@ public final class MongoTarget: TargetDatabase {
         }
     }
 
-    public init(url: String, mode: Mode = .transaction) async throws {
+    /// `acknowledgeByPrimaryOnly` is for a negative experiment only: ledger
+    /// credits are acknowledged with `w: 1`, before they reach a majority.
+    public init(url: String, mode: Mode = .transaction, acknowledgeByPrimaryOnly: Bool = false) async throws {
         self.mode = mode
+        creditConcern = acknowledgeByPrimaryOnly
+            ? ["w": Int32(1)] as Document
+            : ["w": "majority", "wtimeout": Int32(10_000)] as Document
         let settings = try ConnectionSettings(url)
         var logger = Logger(label: "mongokitten", factory: { StreamLogHandler.standardError(label: $0) })
         logger.logLevel = .critical
@@ -146,7 +154,7 @@ public final class MongoTarget: TargetDatabase {
             "insert": "applied",
             "documents": try Document(array: ids.map { ["_id": Int($0)] as Document }),
             "ordered": false,
-            "writeConcern": ["w": "majority", "wtimeout": Int32(10_000)] as Document,
+            "writeConcern": creditConcern,
         ]
         let connection = try await primary()
         let reply = try await connection.execute(command, namespace: namespace).getDocument()

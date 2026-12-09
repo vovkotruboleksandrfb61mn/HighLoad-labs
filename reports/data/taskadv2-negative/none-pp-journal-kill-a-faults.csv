@@ -1,0 +1,5 @@
+seconds,fault,target,duration
+5.01,kill-a,a,6
+25.42,kill-a,a,1
+35.83,kill-a,a,1
+46.34,kill-a,a,2

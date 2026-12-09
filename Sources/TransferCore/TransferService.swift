@@ -10,6 +10,25 @@ public protocol TransferStrategy: Sendable {
     func recover(olderThan age: Duration, onError: @escaping @Sendable (any Error) -> Void) async throws -> Int
 }
 
+/// A deliberate defect for the negative experiments: each removes one part
+/// of the journal design, to show that the part is needed. Never for a
+/// real run.
+public enum Flaw: String, Sendable, CaseIterable {
+    /// Debit A and write the journal rows in two transactions instead of one.
+    case splitDebit = "split-debit"
+    /// Add every credited unit to B, also when its id was credited before.
+    case blindCredit = "blind-credit"
+    /// Mark the journal rows done before crediting B instead of after.
+    case markFirst = "mark-first"
+    /// `synchronous_commit = off` on the connections to A: a commit is
+    /// acknowledged before it is on disk.
+    case asyncA = "async-a"
+    /// The same on the connections to B (PostgreSQL).
+    case asyncB = "async-b"
+    /// Ledger credits to MongoDB with `w: 1` instead of `majority`.
+    case w1
+}
+
 /// The journal design (`Labs/07-transfer/design.md`): debit A and journal
 /// each unit in one transaction, credit B idempotently, mark the journal
 /// rows done. Every step is retried on its own until it succeeds, so a
@@ -17,23 +36,46 @@ public protocol TransferStrategy: Sendable {
 /// outcome is unknown (the connection died during the commit) is left to
 /// recovery: a debit that did commit shows up as pending, and crediting it
 /// again is harmless.
+///
+/// `flaw` breaks one step on purpose (`Flaw`); the defects of the database
+/// settings (`asyncA`, `asyncB`, `w1`) are applied where the connections
+/// are opened, not here.
 public struct OutboxStrategy: TransferStrategy {
     let source: SourceDatabase
     let target: any TargetDatabase
+    let flaw: Flaw?
 
-    public init(source: SourceDatabase, target: any TargetDatabase) {
+    public init(source: SourceDatabase, target: any TargetDatabase, flaw: Flaw? = nil) {
         self.source = source
         self.target = target
+        self.flaw = flaw
     }
 
     public func move(upTo count: Int, onError: @escaping @Sendable (any Error) -> Void) async throws -> Int {
-        let ids = try await retryForever(onError: onError) { [source] in try await source.debit(upTo: count) }
+        let ids = try await retryForever(onError: onError) { [source, flaw] in
+            flaw == .splitDebit ? try await source.debitInTwoSteps(upTo: count) : try await source.debit(upTo: count)
+        }
         if ids.isEmpty {
             return 0
         }
-        try await retryForever(onError: onError) { [target] in try await target.credit(ids) }
-        try await retryForever(onError: onError) { [source] in try await source.markDone(ids) }
+        if flaw == .markFirst {
+            try await retryForever(onError: onError) { [source] in try await source.markDone(ids) }
+            try await credit(ids, onError: onError)
+        } else {
+            try await credit(ids, onError: onError)
+            try await retryForever(onError: onError) { [source] in try await source.markDone(ids) }
+        }
         return ids.count
+    }
+
+    private func credit(_ ids: [Int64], onError: @escaping @Sendable (any Error) -> Void) async throws {
+        _ = try await retryForever(onError: onError) { [target, flaw] in
+            if flaw == .blindCredit, let target = target as? PostgresTarget {
+                try await target.creditBlindly(ids)
+            } else {
+                try await target.credit(ids)
+            }
+        }
     }
 
     public func recover(olderThan age: Duration, onError: @escaping @Sendable (any Error) -> Void) async throws -> Int {
@@ -45,7 +87,7 @@ public struct OutboxStrategy: TransferStrategy {
             if ids.isEmpty {
                 return settled
             }
-            try await retryForever(onError: onError) { [target] in try await target.credit(ids) }
+            try await credit(ids, onError: onError)
             try await retryForever(onError: onError) { [source] in try await source.markDone(ids) }
             settled += ids.count
         }

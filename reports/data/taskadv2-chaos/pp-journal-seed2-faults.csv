@@ -1,0 +1,16 @@
+seconds,fault,target,duration
+3.01,kill-service,instance-2,
+8.02,kill-service,instance-1,
+10.02,kill-b,b,6
+18.93,kill-service,instance-1,
+23.94,kill-b,b,3
+31.85,pause-b,b,11
+47.92,pause-a,a,8
+59.98,pause-a,a,19
+84.05,pause-b,b,15
+104.12,pause-b,b,7
+114.19,pause-service,instance-1,5
+125.20,pause-a,a,5
+132.27,pause-a,a,18
+155.34,pause-b,b,16
+173.41,pause-a,a,13

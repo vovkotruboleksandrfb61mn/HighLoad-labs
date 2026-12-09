@@ -70,6 +70,9 @@ scripts/pg.sh start && scripts/hz.sh start   # завдання Adv 1
 scripts/taskadv1.sh && scripts/taskadv1x-lag.sh && scripts/taskadv1-demo.sh
 scripts/taskadv1x-all.sh   # додаткове дослідження Adv 1 (збирає hazelcast-ext і перезапускає кластер)
 scripts/taskadv2.sh        # завдання Adv 2 (запускає обидва сервери PostgreSQL і MongoDB)
+scripts/taskadv2-variance.sh  # Adv 2: звідки розкид часу PP (умови навантаження, проба fsync)
+scripts/taskadv2-waits.sh     # Adv 2: чого чекають процеси PostgreSQL
+scripts/taskadv2-chaos.sh     # Adv 2: хаос (два екземпляри, випадкові відмови) і негативні експерименти
 ```
 
 Ноутбуки (Python 3.13):

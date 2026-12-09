@@ -19,6 +19,14 @@ import PostgresNIO
 /// prepared: a gid that is prepared or committed on both sides (both voted
 /// yes) is committed, any other is rolled back. The gid in `transfers` and
 /// `applied` tells "committed" apart from "never prepared".
+///
+/// A worker and recovery (of this service or of a second instance) can try
+/// to resolve the same gid at once, one towards commit and the other
+/// towards rollback: a worker that stalled for longer than the recovery age
+/// and then gave up on its prepare, say. So the outcome on A is the
+/// decision, and B is resolved only after A, always the same way as A
+/// (`resolve`). Nobody touches B before A's outcome is final, so B cannot
+/// end up committed while A rolled back, or the other way round.
 public struct TwoPhaseStrategy: TransferStrategy {
     let a: PostgresClient
     let b: PostgresClient
@@ -78,7 +86,7 @@ public struct TwoPhaseStrategy: TransferStrategy {
                 onError(error)
                 trace?("\(gid) prepare failed: \(String(reflecting: error).prefix(120)); rolling back")
                 await rollbackQuietly(gid)
-                trace?("\(gid) rolled back")
+                trace?("\(gid) resolved after the failed prepare")
                 try await Task.sleep(for: .milliseconds(50))
                 continue
             }
@@ -86,22 +94,47 @@ public struct TwoPhaseStrategy: TransferStrategy {
             if moved == 0 {
                 return 0
             }
-            // Both voted yes: the decision is commit.
-            let committedOnA = try await retryForever(onError: onError) { [a] in
-                try await Self.commitPrepared(gid, on: a, table: "transfers")
+            // Both voted yes: the decision is commit, unless recovery got to
+            // A first and rolled it back (it took this gid for abandoned).
+            let committed = try await retryForever(onError: onError) { [a, b] in
+                try await Self.resolve(gid, commit: true, a: a, b: b).committed
             }
-            guard committedOnA else {
-                // Recovery took this gid for abandoned before B was prepared
-                // and rolled A back: undo B too and start over.
-                await rollbackQuietly(gid)
-                continue
+            trace?("\(gid) \(committed ? "committed" : "rolled back by recovery") on both")
+            if committed {
+                return moved
             }
-            trace?("\(gid) committed on A")
-            _ = try await retryForever(onError: onError) { [b] in
-                try await Self.commitPrepared(gid, on: b, table: "applied")
-            }
-            trace?("\(gid) committed on B")
-            return moved
+        }
+    }
+
+    /// Resolves `gid` on both servers, A first: tries `COMMIT PREPARED`
+    /// (`commit`) or `ROLLBACK PREPARED` on A; if A no longer has it
+    /// prepared, someone else resolved it, and its rows in `transfers` tell
+    /// which way. Then B gets the same outcome as A (if B has the gid
+    /// prepared; if not, B was resolved the same way already, or its
+    /// prepare never happened or comes later and recovery rolls it back).
+    /// Returns whether the gid is committed, and whether this call decided
+    /// it (resolved A itself).
+    @discardableResult
+    static func resolve(_ gid: String, commit: Bool, a: PostgresClient, b: PostgresClient) async throws -> (committed: Bool, decidedHere: Bool) {
+        let decided = try await finish(gid, commit: commit, on: a)
+        let committed: Bool
+        if let decided {
+            committed = decided
+        } else {
+            committed = try await Self.committed(gid, on: a, table: "transfers")
+        }
+        _ = try await finish(gid, commit: committed, on: b)
+        return (committed, decided != nil)
+    }
+
+    /// `COMMIT PREPARED` or `ROLLBACK PREPARED`; returns `commit` if it
+    /// worked, nil if the server has no such prepared transaction.
+    private static func finish(_ gid: String, commit: Bool, on client: PostgresClient) async throws -> Bool? {
+        do {
+            try await client.query(PostgresQuery(unsafeSQL: "\(commit ? "COMMIT" : "ROLLBACK") PREPARED '\(gid)'"))
+            return commit
+        } catch let error as PSQLError where error.serverInfo?[.sqlState] == "42704" {
+            return nil
         }
     }
 
@@ -154,19 +187,6 @@ public struct TwoPhaseStrategy: TransferStrategy {
         return ids.count
     }
 
-    /// `COMMIT PREPARED gid`. If the server no longer has it prepared,
-    /// returns whether it was committed (a row of `table` carries the gid)
-    /// or rolled back.
-    static func commitPrepared(_ gid: String, on client: PostgresClient, table: String) async throws -> Bool {
-        do {
-            try await client.query(PostgresQuery(unsafeSQL: "COMMIT PREPARED '\(gid)'"))
-            return true
-        } catch let error as PSQLError where error.serverInfo?[.sqlState] == "42704" {
-            // "prepared transaction ... does not exist": resolved already.
-            return try await committed(gid, on: client, table: table)
-        }
-    }
-
     static func committed(_ gid: String, on client: PostgresClient, table: String) async throws -> Bool {
         let rows = try await client.query(PostgresQuery(unsafeSQL: "SELECT EXISTS (SELECT 1 FROM \(table) WHERE gid = '\(gid)')"))
         for try await exists in rows.decode(Bool.self) {
@@ -175,14 +195,12 @@ public struct TwoPhaseStrategy: TransferStrategy {
         return false
     }
 
-    /// Rolls `gid` back wherever it is still prepared; errors and requests
-    /// that never get an answer are ignored (recovery finishes what this
-    /// cannot).
+    /// Rolls `gid` back after a failed prepare, A first and B the same way
+    /// as A ends up (`resolve`). An error or a request that gets no answer
+    /// within 5 s leaves the rest to recovery.
     private func rollbackQuietly(_ gid: String) async {
-        for client in [a, b] {
-            _ = try? await withTimeout(.seconds(5)) {
-                try await client.query(PostgresQuery(unsafeSQL: "ROLLBACK PREPARED '\(gid)'"))
-            }
+        _ = try? await withTimeout(.seconds(5)) { [a, b] in
+            try await Self.resolve(gid, commit: false, a: a, b: b)
         }
     }
 
@@ -215,17 +233,12 @@ public struct TwoPhaseStrategy: TransferStrategy {
             } : false
             let yesFromA = onA[gid] != nil || aCommitted
             let yesFromB = onB[gid] != nil || bCommitted
-            let decision = yesFromA && yesFromB ? "COMMIT" : "ROLLBACK"
-            for (client, isPrepared) in [(a, onA[gid] != nil), (b, onB[gid] != nil)] where isPrepared {
-                _ = try await retryForever(onError: onError) {
-                    do {
-                        try await client.query(PostgresQuery(unsafeSQL: "\(decision) PREPARED '\(gid)'"))
-                    } catch let error as PSQLError where error.serverInfo?[.sqlState] == "42704" {
-                        // Resolved meanwhile by its worker.
-                    }
-                }
+            // The wish; A's actual outcome decides (`resolve`): a worker
+            // or another recovery may have resolved this gid meanwhile.
+            let outcome = try await retryForever(onError: onError) { [a, b] in
+                try await Self.resolve(gid, commit: yesFromA && yesFromB, a: a, b: b)
             }
-            if decision == "COMMIT" {
+            if outcome.committed && outcome.decidedHere {
                 let rows = try await retryForever(onError: onError) { [a] in
                     try await a.query(PostgresQuery(unsafeSQL: "SELECT count(*) FROM transfers WHERE gid = '\(gid)'"))
                         .decode(Int64.self).reduce(0, +)

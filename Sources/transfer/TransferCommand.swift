@@ -18,6 +18,7 @@ enum TargetKind: String, CaseIterable, ExpressibleByArgument {
 }
 
 extension MongoTarget.Mode: ExpressibleByArgument {}
+extension Flaw: ExpressibleByArgument {}
 
 /// How the service keeps the invariant.
 enum Design: String, CaseIterable, ExpressibleByArgument {
@@ -70,14 +71,21 @@ struct Databases: ParsableArguments {
     /// Like `with`, plus a second pair of handles on pools of their own
     /// (`recoveryConnections` each), so recovery never waits behind workers
     /// for a connection. MongoDB has one client for both.
+    ///
+    /// `flaw` applies the defects of `Flaw` that live in the connections:
+    /// `synchronous_commit = off` towards A or B, `w: 1` towards MongoDB.
     func withPair<Result: Sendable>(
         connections: Int,
         recoveryConnections: Int,
+        flaw: Flaw? = nil,
         _ body: ((SourceDatabase, any TargetDatabase), (SourceDatabase, any TargetDatabase)) async throws -> Result
     ) async throws -> Result {
+        let asynchronous = [("synchronous_commit", "off")]
+        let sourceSettings = Self.sessionSettings + (flaw == .asyncA ? asynchronous : [])
+        let targetSettings = Self.sessionSettings + (flaw == .asyncB ? asynchronous : [])
         let sourceEndpoint = try PostgresEndpoint(url: sourceURL)
-        let source = PostgresClient(configuration: sourceEndpoint.clientConfiguration(maximumConnections: connections, sessionSettings: Self.sessionSettings))
-        let sourceRecovery = PostgresClient(configuration: sourceEndpoint.clientConfiguration(maximumConnections: max(recoveryConnections, 1), sessionSettings: Self.sessionSettings))
+        let source = PostgresClient(configuration: sourceEndpoint.clientConfiguration(maximumConnections: connections, sessionSettings: sourceSettings))
+        let sourceRecovery = PostgresClient(configuration: sourceEndpoint.clientConfiguration(maximumConnections: max(recoveryConnections, 1), sessionSettings: sourceSettings))
         return try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask { await source.run() }
             group.addTask { await sourceRecovery.run() }
@@ -85,8 +93,8 @@ struct Databases: ParsableArguments {
             switch target {
             case .postgres:
                 let targetEndpoint = try PostgresEndpoint(url: targetURL)
-                let target = PostgresClient(configuration: targetEndpoint.clientConfiguration(maximumConnections: connections, sessionSettings: Self.sessionSettings))
-                let targetRecovery = PostgresClient(configuration: targetEndpoint.clientConfiguration(maximumConnections: max(recoveryConnections, 1), sessionSettings: Self.sessionSettings))
+                let target = PostgresClient(configuration: targetEndpoint.clientConfiguration(maximumConnections: connections, sessionSettings: targetSettings))
+                let targetRecovery = PostgresClient(configuration: targetEndpoint.clientConfiguration(maximumConnections: max(recoveryConnections, 1), sessionSettings: targetSettings))
                 group.addTask { await target.run() }
                 group.addTask { await targetRecovery.run() }
                 return try await body(
@@ -94,7 +102,7 @@ struct Databases: ParsableArguments {
                     (SourceDatabase(client: sourceRecovery), PostgresTarget(client: targetRecovery))
                 )
             case .mongo:
-                let target = try await MongoTarget(url: mongoURL, mode: mongoMode)
+                let target = try await MongoTarget(url: mongoURL, mode: mongoMode, acknowledgeByPrimaryOnly: flaw == .w1)
                 do {
                     let result = try await body((SourceDatabase(client: source), target), (SourceDatabase(client: sourceRecovery), target))
                     await target.close()
@@ -165,6 +173,9 @@ struct Run: AsyncParsableCommand {
     @Flag(help: "Log every step of --design twophase.")
     var trace = false
 
+    @Option(help: "Negative experiments only: break one part of the journal design on purpose (\(Flaw.allValueStrings.joined(separator: "|"))). A run with a flaw can lose or double units.")
+    var unsafe: Flaw?
+
     @Flag(help: "Print the CSV header first.")
     var header = false
 
@@ -174,6 +185,19 @@ struct Run: AsyncParsableCommand {
         guard workers > 0, batch > 0 else { throw ValidationError("--workers and --batch must be positive") }
         if design == .twophase && databases.target != .postgres {
             throw ValidationError("--design twophase needs --target postgres: MongoDB has no PREPARE TRANSACTION")
+        }
+        if let unsafe {
+            guard design == .outbox else { throw ValidationError("--unsafe breaks --design outbox") }
+            switch unsafe {
+            case .blindCredit, .asyncB:
+                guard databases.target == .postgres else { throw ValidationError("--unsafe \(unsafe.rawValue) needs --target postgres") }
+            case .w1:
+                guard databases.target == .mongo, databases.mongoMode == .ledger else {
+                    throw ValidationError("--unsafe w1 needs --target mongo --mongo-mode ledger")
+                }
+            case .splitDebit, .markFirst, .asyncA:
+                break
+            }
         }
     }
 
@@ -187,10 +211,11 @@ struct Run: AsyncParsableCommand {
         }
         let traceSink = traceLog
         let design = self.design
+        let flaw = unsafe
         func strategy(_ source: SourceDatabase, _ target: any TargetDatabase) throws -> any TransferStrategy {
             switch design {
             case .outbox:
-                return OutboxStrategy(source: source, target: target)
+                return OutboxStrategy(source: source, target: target, flaw: flaw)
             case .twophase:
                 guard let target = target as? PostgresTarget else {
                     throw ValidationError("--design twophase needs --target postgres")
@@ -198,7 +223,7 @@ struct Run: AsyncParsableCommand {
                 return TwoPhaseStrategy(source: source, target: target, trace: traceSink)
             }
         }
-        let outcome = try await databases.withPair(connections: workers + 2, recoveryConnections: 2) { work, recovery in
+        let outcome = try await databases.withPair(connections: workers + 2, recoveryConnections: 2, flaw: flaw) { work, recovery in
             let target = work.1
             return try await TransferService(
                 strategy: try strategy(work.0, work.1),
@@ -212,7 +237,7 @@ struct Run: AsyncParsableCommand {
         let seconds = outcome.elapsed.inSeconds
         let rate = Double(outcome.moved) / max(seconds, 0.001)
         let fields: [String] = [
-            label, databases.variant, design.rawValue, String(workers), String(batch),
+            label, databases.variant, unsafe.map { "\(design.rawValue)+\($0.rawValue)" } ?? design.rawValue, String(workers), String(batch),
             decimalString(seconds, fractionDigits: 3), decimalString(rate, fractionDigits: 1),
             String(outcome.moved), String(outcome.recovered), String(outcome.errors), String(outcome.conflicts),
         ]

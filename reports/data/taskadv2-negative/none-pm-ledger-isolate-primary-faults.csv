@@ -1,0 +1,6 @@
+seconds,fault,target,duration
+5.01,isolate-primary,node1,8
+23.74,isolate-primary,node3,11
+52.23,isolate-primary,node1,17
+85.26,isolate-primary,node3,10
+113.23,isolate-primary,node1,9

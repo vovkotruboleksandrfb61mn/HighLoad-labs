@@ -1,0 +1,6 @@
+seconds,fault,target,duration
+5.01,partition-primary,node1,23
+56.53,partition-primary,node2,6
+83.88,partition-primary,node3,9
+113.98,partition-primary,node1,21
+151.63,partition-primary,node3,25

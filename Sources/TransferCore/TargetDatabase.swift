@@ -66,6 +66,23 @@ public struct PostgresTarget: TargetDatabase {
         throw TransferError.missing("account \(Self.account) in database B")
     }
 
+    /// `Flaw.blindCredit`: records the ids like `credit`, but adds all of
+    /// them to B, also those credited before; a repeated credit counts twice.
+    @discardableResult
+    public func creditBlindly(_ ids: [Int64]) async throws -> Int {
+        try await client.query(
+            """
+            WITH new AS (
+                INSERT INTO applied (transfer_id) SELECT unnest(\(ids)::bigint[])
+                ON CONFLICT (transfer_id) DO NOTHING
+                RETURNING 1
+            )
+            UPDATE accounts SET balance = balance + \(Int64(ids.count)) WHERE id = \(Self.account)
+            """
+        )
+        return ids.count
+    }
+
     /// Transactions left prepared on this server (two-phase commit).
     public func preparedCount() async throws -> Int64 {
         let rows = try await client.query("SELECT count(*) FROM pg_prepared_xacts")

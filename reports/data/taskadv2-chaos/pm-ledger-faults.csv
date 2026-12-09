@@ -1,0 +1,14 @@
+seconds,fault,target,duration
+3.01,kill-mongo,all,2
+23.25,kill-mongo,all,8
+50.07,isolate-primary,node1,23
+89.87,kill-mongo,all,5
+112.26,pause-a,a,13
+132.32,isolate-primary,node1,6
+153.50,pause-primary,node3,6
+166.46,pause-a,a,12
+180.53,kill-service,instance-1,
+182.54,pause-service,instance-2,21
+205.55,isolate-primary,node3,6
+224.61,pause-service,instance-1,24
+250.62,pause-service,instance-2,25

@@ -77,6 +77,35 @@ public struct SourceDatabase: Sendable {
         return ids
     }
 
+    /// `Flaw.splitDebit`: the same as `debit`, but the units leave A in one
+    /// transaction and the journal rows are written in a second one. A crash
+    /// between the two loses the units: they left A and nothing records them.
+    public func debitInTwoSteps(upTo count: Int) async throws -> [Int64] {
+        let taken = try await client.query(
+            """
+            UPDATE accounts SET balance = balance - take.units
+            FROM (SELECT least(balance, \(Int64(count))) AS units FROM accounts WHERE id = \(Self.account) FOR UPDATE) AS take
+            WHERE accounts.id = \(Self.account) AND take.units > 0
+            RETURNING take.units
+            """
+        )
+        var units: Int64 = 0
+        for try await value in taken.decode(Int64.self) {
+            units = value
+        }
+        if units == 0 {
+            return []
+        }
+        let rows = try await client.query(
+            "INSERT INTO transfers (done) SELECT false FROM generate_series(1, \(units)) RETURNING id"
+        )
+        var ids: [Int64] = []
+        for try await id in rows.decode(Int64.self) {
+            ids.append(id)
+        }
+        return ids
+    }
+
     /// Marks transfers as credited, so recovery leaves them alone.
     public func markDone(_ ids: [Int64]) async throws {
         try await client.query("UPDATE transfers SET done = true WHERE id = ANY(\(ids)) AND NOT done")

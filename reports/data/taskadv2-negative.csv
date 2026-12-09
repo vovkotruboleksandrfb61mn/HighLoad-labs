@@ -1,0 +1,13 @@
+flaw,design,fault,faults,seconds,restarts,a,b,sum,pending,journal,credited,ok
+none,pp-journal,kill-service,5,48.05,5,0,1000000,1000000,0,1000000,1000000,true
+split-debit,pp-journal,kill-service,5,58.08,5,0,997700,997700,0,997700,997700,false
+blind-credit,pp-journal,kill-service,5,57.06,5,0,1000700,1000700,0,1000000,1000000,false
+mark-first,pp-journal,kill-service,5,50.06,5,0,999500,999500,0,1000000,999500,false
+none,pp-journal,kill-a,4,57.95,0,0,1000000,1000000,0,1000000,1000000,true
+async-a,pp-journal,kill-a,2,34.03,0,0,1000044,1000044,0,1000000,1000044,false
+none,pp-journal,kill-b,4,54.45,0,0,1000000,1000000,0,1000000,1000000,true
+async-b,pp-journal,kill-b,4,62.35,0,0,992700,992700,0,1000000,992700,false
+none,pm-ledger,isolate-primary,5,173.62,0,0,1000000,1000000,0,1000000,1000000,true
+w1,pm-ledger,isolate-primary,4,123.28,0,0,1000000,1000000,0,1000000,1000000,true
+none,pm-ledger,partition-primary,5,193.02,0,0,1000000,1000000,0,1000000,1000000,true
+w1,pm-ledger,partition-primary,2,87.25,0,0,775900,775900,0,1000000,775900,false
